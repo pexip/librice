@@ -5810,7 +5810,7 @@ mod tests {
                     assert!(list.poll_event().is_none());
                     assert!(matches!(set.poll(now), CheckListSetPollRet::Completed));
                     assert!(matches!(
-                        set.poll(now + Duration::from_secs(20)),
+                        set.poll(now),
                         CheckListSetPollRet::WaitUntil(_)
                     ));
                 }
