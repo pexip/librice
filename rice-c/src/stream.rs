@@ -622,6 +622,7 @@ mod tests {
     use super::*;
 
     use core::net::SocketAddr;
+    use core::time::Duration;
 
     use crate::{
         agent::{Agent, AgentPoll},
@@ -811,7 +812,13 @@ mod tests {
                     .unwrap();
                 assert!(agent.poll_transmit(now).is_none());
                 if local.component_id() == order[0] {
-                    assert!(matches!(agent.poll(now), AgentPoll::WaitUntilNanos(_)));
+                    let AgentPoll::WaitUntilNanos(next) = agent.poll(now) else {
+                        unreachable!();
+                    };
+                    assert_eq!(
+                        next,
+                        now.as_nanos() + agent.timing_advance().as_nanos() as i64
+                    );
                     assert!(first_component.selected_pair().is_none());
                     assert!(second_component.selected_pair().is_none());
                 }
@@ -838,7 +845,11 @@ mod tests {
                 assert_eq!(&selected.local, local);
                 assert_eq!(&selected.remote, remote);
             }
-            assert!(matches!(agent.poll(now), AgentPoll::WaitUntilNanos(_)));
+            let AgentPoll::WaitUntilNanos(next) = agent.poll(now) else {
+                unreachable!();
+            };
+            // ICE-lite does not start consent checks, leaving the idle consent deadline.
+            assert_eq!(next, (now + Duration::from_secs(3600)).as_nanos());
         }
     }
 
