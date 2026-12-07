@@ -5649,12 +5649,14 @@ mod tests {
     #[test]
     fn nominated_pairs_have_their_own_component_ids() {
         let _log = crate::tests::test_init_log();
+        let timing_advance = Duration::from_millis(50);
         for transport in [TransportType::Udp, TransportType::Tcp] {
             for ice_lite in [false, true] {
                 for order in [[1, 2], [2, 1]] {
                     let mut set = ConnCheckListSet::builder(0, false)
                         .ice_lite(ice_lite)
                         .build();
+                    set.set_timing_advance(timing_advance);
                     let checklist_id = set.new_list();
                     let list = set.mut_list(checklist_id).unwrap();
                     list.add_component(1);
@@ -5780,7 +5782,7 @@ mod tests {
                             let CheckListSetPollRet::WaitUntil(next) = set.poll(now) else {
                                 unreachable!();
                             };
-                            assert_eq!(next, now + Duration::from_millis(50));
+                            assert_eq!(next, now + timing_advance);
                             now = next;
                         }
                     }
