@@ -5777,8 +5777,12 @@ mod tests {
                             let list = set.mut_list(checklist_id).unwrap();
                             assert_eq!(list.state(), CheckListState::Running);
                             assert!(list.poll_event().is_none());
+                            let CheckListSetPollRet::WaitUntil(next) = set.poll(now) else {
+                                unreachable!();
+                            };
+                            assert_eq!(next, now + Duration::from_millis(50));
+                            now = next;
                         }
-                        now += Duration::from_millis(50);
                     }
 
                     let list = set.mut_list(checklist_id).unwrap();
