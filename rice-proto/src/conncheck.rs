@@ -5690,7 +5690,7 @@ mod tests {
                     let mut now = Instant::ZERO;
                     for (local, remote) in &peers {
                         let component_id = local.candidate.component_id;
-                        let (mut remote_agent, remote_auth, mut local_auth) =
+                        let (mut remote_agent, _remote_auth, mut local_auth) =
                             remote.stun_agent_with_remote(local.candidate.address);
                         let request = remote_generate_check(
                             remote,
@@ -5745,26 +5745,10 @@ mod tests {
                             assert_eq!(check.checklist_id, checklist_id);
                             assert_eq!(check.transmit.from, local.candidate.address);
                             assert_eq!(check.transmit.to, remote.candidate.address);
-                            let response = reply_to_conncheck(
-                                &mut remote_agent,
-                                &remote_auth,
-                                &remote_credentials,
-                                &local_credentials,
+                            send_next_check_and_response(local, remote).response(
+                                &mut set,
                                 check.transmit,
-                                None,
-                                None,
                                 now,
-                            )
-                            .unwrap();
-                            assert!(
-                                set.incoming_data(
-                                    checklist_id,
-                                    component_id,
-                                    response,
-                                    now,
-                                    &mut None,
-                                )
-                                .handled
                             );
                             let Some(ConnCheckEvent::ComponentState(
                                 cid,
@@ -5811,10 +5795,7 @@ mod tests {
                     }
                     assert!(list.poll_event().is_none());
                     assert!(matches!(set.poll(now), CheckListSetPollRet::Completed));
-                    assert!(matches!(
-                        set.poll(now),
-                        CheckListSetPollRet::WaitUntil(_)
-                    ));
+                    assert!(matches!(set.poll(now), CheckListSetPollRet::WaitUntil(_)));
                 }
             }
         }
@@ -6428,7 +6409,6 @@ mod tests {
     }
 
     struct NextCheckAndResponse {
-        #[allow(unused)]
         local_cand: Candidate,
         remote_agent: StunAgent,
         remote_auth: ShortTermAuth,
@@ -6524,7 +6504,13 @@ mod tests {
                 .map(|checklist| checklist.checklist_id)
                 .next()
                 .unwrap();
-            let reply = set.incoming_data(checklist_id, 1, reply, now, &mut None);
+            let reply = set.incoming_data(
+                checklist_id,
+                self.local_cand.component_id,
+                reply,
+                now,
+                &mut None,
+            );
             trace!("reply: {reply:?}");
             if !self.unhandled_reply {
                 assert!(reply.handled);
