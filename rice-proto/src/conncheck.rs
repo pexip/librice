@@ -6850,7 +6850,14 @@ mod tests {
             .tcp_type(TcpType::Active)
             .priority(10);
         let mut state = state.build();
-        let now = Instant::ZERO;
+        state.local_list().end_of_local_candidates();
+        state.local_list().end_of_remote_candidates();
+        let deadline = Instant::ZERO + PASSIVE_TCP_CHECK_TIMEOUT;
+        assert_eq!(
+            wait_advance(&mut state.local.checklist_set, Instant::ZERO),
+            deadline
+        );
+        let now = deadline - Duration::from_secs(1);
         let remote_addr = SocketAddr::new(state.remote.candidate.base_address.ip(), 2000);
         let mut remote_cand = state.remote.candidate.clone();
         remote_cand.address = remote_addr;
@@ -6907,7 +6914,6 @@ mod tests {
         assert_eq!(check.state(), CandidatePairState::Waiting);
 
         // success response
-        let now = Instant::ZERO;
         let transmit = state.local.checklist_set.poll_transmit(now).unwrap();
         assert_eq!(transmit.checklist_id, state.local.checklist_id);
         assert_eq!(
@@ -7030,6 +7036,10 @@ mod tests {
         assert!(matches!(
             state.local.checklist_set.poll(now),
             CheckListSetPollRet::Completed
+        ));
+        assert!(matches!(
+            state.local.checklist_set.poll(deadline),
+            CheckListSetPollRet::WaitUntil(_)
         ));
 
         state.local.checklist_set.close(now);
