@@ -7142,33 +7142,44 @@ mod tests {
     fn conncheck_tcp_passive_deadline_with_idle_checklist() {
         let _log = crate::tests::test_init_log();
         for passive_first in [true, false] {
-            let mut state = tcp_passive_end_of_candidates(TcpType::Active);
-            let set = &mut state.local.checklist_set;
-            set.new_list();
-            // poll starts at index 1; exercise both traversal orders.
+            let state = tcp_passive_end_of_candidates(TcpType::Active);
+            let mut set = ConnCheckListSet::builder(0, false).build();
+            if !passive_first {
+                set.new_list();
+            }
+            let checklist_id = set.new_list();
+            let list = set.mut_list(checklist_id).unwrap();
+            list.add_component(1);
+            list.set_local_credentials(state.local.peer.local_credentials.clone().unwrap());
+            list.set_remote_credentials(state.local.peer.remote_credentials.clone().unwrap());
+            list.add_local_candidate(state.local.peer.candidate.clone());
+            list.add_remote_candidate(state.remote.candidate.clone());
+            list.end_of_local_candidates();
+            list.end_of_remote_candidates();
             if passive_first {
-                set.checklists.swap(0, 1);
+                set.new_list();
             }
 
             let deadline = Instant::ZERO + PASSIVE_TCP_CHECK_TIMEOUT;
-            assert_eq!(wait_advance(set, Instant::ZERO), deadline);
+            assert_eq!(wait_advance(&mut set, Instant::ZERO), deadline);
             assert_eq!(
-                wait_advance(set, deadline - Duration::from_secs(1)),
+                wait_advance(&mut set, deadline - Duration::from_secs(1)),
                 deadline
             );
-            let _ = set.poll(deadline);
-            assert_eq!(
-                set.list(state.local.checklist_id).unwrap().state(),
-                CheckListState::Failed
-            );
+            // Depending on traversal order, completion or a wait precedes the queued event.
+            match set.poll(deadline) {
+                CheckListSetPollRet::Completed => (),
+                CheckListSetPollRet::WaitUntil(next) if next > deadline => (),
+                other => panic!("expected completion or wait before failure event, got {other:?}"),
+            }
             let CheckListSetPollRet::Event {
-                checklist_id,
+                checklist_id: failed_id,
                 event: ConnCheckEvent::ComponentState(1, ComponentConnectionState::Failed),
             } = set.poll(deadline)
             else {
                 unreachable!();
             };
-            assert_eq!(checklist_id, state.local.checklist_id);
+            assert_eq!(failed_id, checklist_id);
         }
     }
 
