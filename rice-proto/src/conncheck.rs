@@ -178,6 +178,26 @@ impl RequestRto {
             final_retransmit_timeout,
         }
     }
+
+    fn tcp_transaction_timeout(&self) -> Duration {
+        // TCP waits once for the sum of the UDP retransmission intervals and final wait.
+        let mut total = self.final_retransmit_timeout;
+        let mut interval = self.initial;
+        let mut remaining = self.retransmits.saturating_sub(1);
+        while remaining > 0 {
+            let capped = interval.min(self.max);
+            if capped == self.max {
+                return total.saturating_add(capped.saturating_mul(remaining));
+            }
+            if capped.is_zero() {
+                return total;
+            }
+            total = total.saturating_add(capped);
+            interval = interval.saturating_mul(2);
+            remaining -= 1;
+        }
+        total
+    }
 }
 
 /// Return value when handling received data.
@@ -2030,7 +2050,7 @@ impl ConnCheckList {
         skip(self),
         fields(checklist.id = self.checklist_id)
     )]
-    fn check_for_failure(&mut self, now: Option<Instant>) {
+    fn check_for_failure(&mut self, timing: Option<(Instant, Duration)>) {
         if self.ice_lite || self.state == CheckListState::Completed {
             return;
         }
@@ -2052,10 +2072,8 @@ impl ConnCheckList {
                             .remote_candidates
                             .iter()
                             .any(|remote| candidate_can_pair_with(&local.candidate, remote))
-                }) && now.is_none_or(|now| {
-                    now < *self
-                        .passive_tcp_deadline
-                        .get_or_insert(now + PASSIVE_TCP_CHECK_TIMEOUT)
+                }) && timing.is_none_or(|(now, timeout)| {
+                    now < *self.passive_tcp_deadline.get_or_insert(now + timeout)
                 }) {
                     any_not_failed = true;
                     trace!("component {component_id} is waiting for an incoming TCP connection");
@@ -2662,7 +2680,8 @@ pub const DEFAULT_MINIMUM_SET_TICK: Duration = Duration::from_millis(50);
 pub const SOCKET_GRACE_PERIOD: Duration = Duration::from_secs(3);
 // How long a component without any other remaining check waits for the peer to connect to one of
 // its passive TCP candidates (no checks are sent from these, RFC 6544 Section 6.2).  The peer's
-// check is a STUN transaction over TCP which times out after Ti = 39.5s (RFC 8489 Section 6.2.2).
+// check is a STUN transaction over TCP (RFC 8489 Section 6.2.2). Without a custom retransmission
+// configuration, use the standard Ti = 39.5s.
 const PASSIVE_TCP_CHECK_TIMEOUT: Duration = Duration::from_millis(39_500);
 /// Minimum Ta as specified in RFC8445
 pub const MIN_TIMING_ADVANCE: Duration = Duration::from_millis(5);
@@ -4227,6 +4246,11 @@ impl ConnCheckListSet {
         let mut all_turn_closed = self.closed;
         let start_idx = self.checklist_i;
         let mut lowest_wait = now + Duration::from_secs(99999);
+        let passive_tcp_timeout = self
+            .rto
+            .as_ref()
+            .map(RequestRto::tcp_transaction_timeout)
+            .unwrap_or(PASSIVE_TCP_CHECK_TIMEOUT);
         loop {
             if self.checklists.is_empty() {
                 if self.closed {
@@ -4536,7 +4560,7 @@ impl ConnCheckListSet {
                     }
                 }
             }
-            checklist.check_for_failure(Some(now));
+            checklist.check_for_failure(Some((now, passive_tcp_timeout)));
             if checklist.state() == CheckListState::Running
                 && let Some(deadline) = checklist.passive_tcp_deadline.filter(|&d| d > now)
             {
@@ -7142,6 +7166,43 @@ mod tests {
         let CheckListSetPollRet::Event {
             checklist_id: _,
             event: ConnCheckEvent::ComponentState(1, ComponentConnectionState::Failed),
+        } = set.poll(deadline)
+        else {
+            unreachable!();
+        };
+    }
+
+    #[test]
+    fn conncheck_tcp_passive_configured_timeout() {
+        let _log = crate::tests::test_init_log();
+        let mut state = tcp_passive_end_of_candidates(TcpType::Active);
+        let set = &mut state.local.checklist_set;
+        set.set_request_retransmits(RequestRto::from_parts(
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+            4,
+            Duration::from_secs(4),
+        ));
+        let deadline = Instant::ZERO + Duration::from_secs(9);
+        assert_eq!(wait_advance(set, Instant::ZERO), deadline);
+
+        // Changing the configuration after the wait starts cannot extend the deadline.
+        set.set_request_retransmits(RequestRto::from_parts(
+            Duration::from_secs(2),
+            Duration::from_secs(4),
+            4,
+            Duration::from_secs(8),
+        ));
+        assert_eq!(
+            wait_advance(set, Instant::ZERO + Duration::from_secs(1)),
+            deadline
+        );
+        let CheckListSetPollRet::Completed = set.poll(deadline) else {
+            unreachable!();
+        };
+        let CheckListSetPollRet::Event {
+            event: ConnCheckEvent::ComponentState(1, ComponentConnectionState::Failed),
+            ..
         } = set.poll(deadline)
         else {
             unreachable!();
