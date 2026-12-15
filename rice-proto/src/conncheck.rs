@@ -7071,7 +7071,7 @@ mod tests {
         state.remote_peer_builder = state
             .remote_peer_builder
             .transport(TransportType::Tcp)
-            .local_addr("127.0.0.1:9".parse().unwrap())
+            .local_addr("127.0.0.1:2000".parse().unwrap())
             .tcp_type(remote_tcp_type)
             .priority(10);
         let mut state = state.build();
